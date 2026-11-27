@@ -84,6 +84,7 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
     private final ArrayList<Animal> animals = new ArrayList<>();
     private final ArrayList<Part> parts = new ArrayList<>();
     private Bubble dragging = null;
+    private boolean dragFromLayer = false;
     private Layer layer;
     private boolean layerShown = false;
     private float scrim = 0f; // 0..1, darkens the background while playing
@@ -241,7 +242,7 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
         if (layerShown) return;
         try {
             wm.addView(layer, overlayParams(WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT, false));
+                    WindowManager.LayoutParams.MATCH_PARENT, true));
             layerShown = true;
         } catch (Exception ignored) {
         }
@@ -301,41 +302,76 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
         b.lp.y = Math.round(b.y - b.size / 2f);
     }
 
+    /** Touches that land on a treat's own window (no animal on screen). */
     private boolean onBubbleTouch(Bubble b, MotionEvent e) {
         int act = e.getActionMasked();
         if (act == MotionEvent.ACTION_DOWN) {
             if (dragging != null) return false; // one food at a time
-            dragging = b;
-            b.drag = true;
-            b.x = e.getRawX();
-            b.y = e.getRawY() - BS * 0.3f;
-            b.view.invalidate();
-            if (busyAnimal() == null) spawnAnimal(b.x, b.y);
-            showLayer();
+            beginDrag(b, e);
             return true;
         }
-        if (dragging != b) return false;
+        if (dragging != b || dragFromLayer) return false;
+        continueDrag(b, e, act);
+        return true;
+    }
+
+    /** Touches on the dark layer while an animal is visiting: only the treat can be grabbed. */
+    private boolean onLayerTouch(MotionEvent e) {
+        int act = e.getActionMasked();
+        if (act == MotionEvent.ACTION_DOWN) {
+            if (dragging != null) return true;
+            Bubble best = null;
+            float bd = BS * 0.9f;
+            for (Bubble b : bubbles) {
+                float d = (float) Math.hypot(b.x - e.getRawX(), b.y - (e.getRawY() - BS * 0.3f));
+                float d2 = (float) Math.hypot(b.x - e.getRawX(), b.y - e.getRawY());
+                d = Math.min(d, d2);
+                if (d < bd) { bd = d; best = b; }
+            }
+            if (best != null) {
+                beginDrag(best, e);
+                dragFromLayer = true;
+            }
+            return true; // taps on the dark area do nothing
+        }
+        if (dragging != null && dragFromLayer) continueDrag(dragging, e, act);
+        return true;
+    }
+
+    private void beginDrag(Bubble b, MotionEvent e) {
+        dragging = b;
+        dragFromLayer = false;
+        b.drag = true;
+        b.x = e.getRawX();
+        b.y = e.getRawY() - BS * 0.3f;
+        b.view.invalidate();
+        if (busyAnimal() == null) spawnAnimal(b.x, b.y);
+        showLayer();
+    }
+
+    private void continueDrag(Bubble b, MotionEvent e, int act) {
         if (act == MotionEvent.ACTION_MOVE) {
             b.x = clamp(e.getRawX(), 0, W);
             b.y = clamp(e.getRawY() - BS * 0.3f, 0, H);
-            return true;
+            return;
         }
-        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-            dragging = null;
-            b.drag = false;
-            Animal a = activeAnimal();
-            if (act == MotionEvent.ACTION_UP && a != null && Math.hypot(b.x - a.x, b.y - a.y) < AS * 0.95f) {
-                feed(a, b);
-            } else {
-                double ang = rnd.nextDouble() * Math.PI * 2;
-                b.vx = (float) Math.cos(ang) * 25 * dp;
-                b.vy = (float) Math.sin(ang) * 25 * dp;
-                b.x = clamp(b.x, BS / 2f, W - BS / 2f);
-                b.y = clamp(b.y, BS / 2f, H - BS / 2f);
-                b.view.invalidate();
-            }
+        if (act != MotionEvent.ACTION_UP && act != MotionEvent.ACTION_CANCEL) return;
+        dragging = null;
+        dragFromLayer = false;
+        b.drag = false;
+        Animal a = activeAnimal();
+        if (act == MotionEvent.ACTION_UP && a != null && Math.hypot(b.x - a.x, b.y - a.y) < AS * 0.95f) {
+            feed(a, b);
+            return;
         }
-        return true;
+        // not fed: the treat floats again and the animal goes away until the treat is touched again
+        double ang = rnd.nextDouble() * Math.PI * 2;
+        b.vx = (float) Math.cos(ang) * 25 * dp;
+        b.vy = (float) Math.sin(ang) * 25 * dp;
+        b.x = clamp(b.x, BS / 2f, W - BS / 2f);
+        b.y = clamp(b.y, BS / 2f, H - BS / 2f);
+        b.view.invalidate();
+        if (a != null) leave(a);
     }
 
     private void updateBubbles(float dt) {
@@ -472,8 +508,7 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
                     } else {
                         a.tilt = (float) Math.sin(now * 1.6f) * 4;
                     }
-                    a.wait = dragging != null ? 0 : a.wait + dt;
-                    if (a.wait > 9) leave(a);
+                    if (dragging == null) leave(a);
                     break;
                 }
                 case EAT: {
@@ -682,6 +717,11 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
     private class Layer extends View {
         Layer(Context c) {
             super(c);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            return onLayerTouch(e);
         }
 
         @Override
