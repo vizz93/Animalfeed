@@ -15,7 +15,6 @@ class Sfx {
     private static final int SR = 44100;
     private final SoundPool pool;
     private final Random rnd = new Random(7);
-    final int pop, comeIn, goOut, happy;
     private final int[] crunches = new int[3];
     private int custom = 0;      // your own sound: app/src/main/res/raw/crunch.mp3
     float customLen = 0f;        // its length in seconds
@@ -28,16 +27,12 @@ class Sfx {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build())
                 .build();
-        pop = load(c, "pop", sweep(480, 1100, 0.09f, 0.6f, false));
-        comeIn = load(c, "comein", sweep(330, 950, 0.35f, 0.45f, true));
-        goOut = load(c, "goout", sweep(900, 300, 0.35f, 0.4f, true));
         for (int i = 0; i < crunches.length; i++) crunches[i] = load(c, "crunch" + i, buildCrunch(11 + i * 17));
         int raw = c.getResources().getIdentifier("crunch", "raw", c.getPackageName());
         if (raw != 0) {
             custom = pool.load(c, raw, 1);
             customLen = durationOf(c, raw);
         }
-        happy = load(c, "happy", buildHappy());
     }
 
     /** A slightly different crunch each bite. */
