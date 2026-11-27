@@ -22,7 +22,6 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
-import android.speech.tts.TextToSpeech;
 import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -55,20 +54,17 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
             {"🐮", "Moo!"}, {"🐷", "Oink oink!"}, {"🐸", "Ribbit!"}, {"🐵", "Ooh ooh aah aah!"},
             {"🐔", "Cluck cluck!"}, {"🐧", "Hello penguin!"}, {"🐹", "Squeak!"}, {"🦊", "Hello fox!"},
             {"🐴", "Neigh!"}, {"🦄", "Hello unicorn!"}, {"🐭", "Squeak squeak!"}, {"🐘", "Hello elephant!"}};
-    private static final String[] YUM = {"Yummy!", "Yum yum yum!", "Nom nom nom!", "Mmm, yummy!", "Thank you!"};
     private static final String[] HEARTS = {"❤️", "💖", "⭐", "✨", "💛", "💕"};
 
     private static final int ENTER = 0, IDLE = 1, EAT = 2, HAPPY = 3, LEAVE = 4;
     private static final float[] BITES = {0.2f, 0.6f, 1.0f};
-    private static final int WANTED_BUBBLES = 5;
+    private static final int WANTED_BUBBLES = 1; // one treat at a time
 
     private WindowManager wm;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Random rnd = new Random();
     private SharedPreferences prefs;
     private Sfx sfx;
-    private TextToSpeech tts;
-    private boolean ttsReady = false;
 
     private int W, H;
     private float BS, AS, dp;
@@ -82,6 +78,7 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
     private Bubble dragging = null;
     private Layer layer;
     private boolean layerShown = false;
+    private float scrim = 0f; // 0..1, darkens the background while playing
     private String lastAnimal = null;
 
     /* ------------------------------------------------------------------ data */
@@ -129,13 +126,6 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
         dp = getResources().getDisplayMetrics().density;
         measure();
         sfx = new Sfx(this);
-        tts = new TextToSpeech(this, st -> {
-            if (st == TextToSpeech.SUCCESS && tts != null) {
-                tts.setPitch(1.6f);
-                tts.setSpeechRate(0.95f);
-                ttsReady = true;
-            }
-        });
         layer = new Layer(this);
         alive = true;
         Choreographer.getInstance().postFrameCallback(this);
@@ -164,10 +154,6 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
         bubbles.clear();
         animals.clear();
         parts.clear();
-        if (tts != null) {
-            tts.shutdown();
-            tts = null;
-        }
         if (sfx != null) sfx.release();
         super.onDestroy();
     }
@@ -427,9 +413,6 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
         a.y = a.oy;
         animals.add(a);
         playSfx(sfx.comeIn);
-        handler.postDelayed(() -> {
-            if (a.state != LEAVE) say(a.kind[1]);
-        }, 250);
     }
 
     private void leave(Animal a) {
@@ -492,18 +475,21 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
                     a.x = a.hx;
                     a.y = a.hy;
                     float mx = a.x, my = a.y + AS * 0.2f;
+                    // a long custom sound plays once and the animal keeps munching until it ends
+                    float eatLen = sfx.longCustom() ? Math.max(1.35f, sfx.customLen + 0.25f) : 1.35f;
+                    float k = eatLen / 1.35f;
                     float p = Math.min(1f, a.t / 0.18f);
                     a.foodX = lerp(a.foodFromX, mx, p);
                     a.foodY = lerp(a.foodFromY, my, p);
-                    if (a.bites < BITES.length && a.t >= BITES[a.bites]) {
+                    if (a.bites < BITES.length && a.t >= BITES[a.bites] * k) {
                         a.bites++;
                         a.foodScale = 1f - (float) a.bites / BITES.length;
-                        playSfx(sfx.chomp);
+                        if (!sfx.longCustom() || a.bites == 1) playSfx(sfx.crunch());
                         burst(mx, my, new String[]{a.foodCh}, 7, AS * 0.09f,
                                 260 * dp, -380 * dp, -150 * dp, 1100 * dp, 0.7f);
                     }
                     for (float bt : BITES) {
-                        float u = (a.t - bt) / 0.3f;
+                        float u = (a.t - bt * k) / 0.3f;
                         if (u >= 0 && u <= 1) {
                             float k = (float) Math.sin(u * Math.PI);
                             a.sy = 1 - 0.2f * k;
@@ -511,10 +497,9 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
                         }
                     }
                     a.tilt = (float) Math.sin(a.t * 9) * 5;
-                    if (a.t >= 1.35f) {
+                    if (a.t >= eatLen) {
                         a.foodCh = null;
                         playSfx(sfx.happy);
-                        say(YUM[rnd.nextInt(YUM.length)]);
                         burst(a.x, a.y - AS * 0.3f, HEARTS, 8, AS * 0.17f,
                                 110 * dp, -280 * dp, -150 * dp, -30 * dp, 1.5f);
                         a.state = HAPPY;
@@ -601,8 +586,11 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
             }
             b.view.invalidate();
         }
+        boolean playing = dragging != null || !animals.isEmpty();
+        float target = layerShown && playing ? 1f : 0f;
+        scrim += (target - scrim) * Math.min(1f, dt * 8f);
         if (layerShown) {
-            if (animals.isEmpty() && parts.isEmpty() && dragging == null) hideLayer();
+            if (!playing && parts.isEmpty() && scrim < 0.02f) { scrim = 0f; hideLayer(); }
             else layer.invalidate();
         }
         Choreographer.getInstance().postFrameCallback(this);
@@ -616,11 +604,6 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
 
     private void playSfx(int id) {
         if (sfx != null && soundOn()) sfx.play(id);
-    }
-
-    private void say(String s) {
-        if (!soundOn() || !ttsReady || tts == null) return;
-        tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "fta");
     }
 
     /* -------------------------------------------------------------- views */
@@ -659,11 +642,8 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
             c.translate(getWidth() / 2f, getHeight() / 2f);
             c.rotate(rot);
             c.scale(s, s);
-            float r = BS / 2f;
-            rect.set(-r, -r, r, r);
-            c.drawRoundRect(rect, BS * 0.3f, BS * 0.3f, fill);
-            c.drawRoundRect(rect, BS * 0.3f, BS * 0.3f, ring);
-            text.setTextSize(BS * 0.6f);
+            text.setTextSize(BS * 0.85f);
+            text.setShadowLayer(5 * dp, 0, 3 * dp, Color.argb(90, 0, 0, 0));
             drawEmoji(c, text, b.food, 0, 0);
             c.restore();
         }
@@ -679,7 +659,7 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
         Layer(Context c) {
             super(c);
             text.setTextAlign(Paint.Align.CENTER);
-            fill.setColor(Color.argb(160, 255, 255, 255));
+            fill.setColor(Color.argb(235, 255, 255, 255));
             fill.setShadowLayer(14 * dp, 0, 8 * dp, Color.argb(70, 0, 0, 0));
             ring.setStyle(Paint.Style.STROKE);
             ring.setStrokeWidth(4 * dp);
@@ -688,6 +668,8 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
 
         @Override
         protected void onDraw(Canvas c) {
+            // dim the home screen so only ~20% of it shows through
+            c.drawColor(Color.argb(Math.round(204 * scrim), 10, 12, 28));
             for (Animal a : animals) {
                 c.save();
                 c.translate(a.x, a.y);
@@ -712,13 +694,11 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
                 c.translate(b.x, b.y);
                 c.rotate((float) Math.sin(now * 20) * 7f);
                 c.scale(1.3f, 1.3f);
-                float r = BS / 2f;
-                rect.set(-r, -r, r, r);
-                c.drawRoundRect(rect, BS * 0.3f, BS * 0.3f, fill);
-                c.drawRoundRect(rect, BS * 0.3f, BS * 0.3f, ring);
                 text.setAlpha(255);
-                text.setTextSize(BS * 0.6f);
+                text.setTextSize(BS * 0.85f);
+                text.setShadowLayer(10 * dp, 0, 6 * dp, Color.argb(110, 0, 0, 0));
                 drawEmoji(c, text, b.food, 0, 0);
+                text.clearShadowLayer();
                 c.restore();
             }
 
