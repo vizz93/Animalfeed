@@ -10,10 +10,11 @@ import java.util.Random;
 
 /** All sound effects are synthesised on the phone, so no audio files are needed. */
 class Sfx {
-    private static final int SR = 22050;
+    private static final int SR = 44100;
     private final SoundPool pool;
     private final Random rnd = new Random(7);
-    final int pop, comeIn, goOut, chomp, happy;
+    final int pop, comeIn, goOut, happy;
+    private final int[] crunches = new int[3];
 
     Sfx(Context c) {
         pool = new SoundPool.Builder()
@@ -26,8 +27,13 @@ class Sfx {
         pop = load(c, "pop", sweep(480, 1100, 0.09f, 0.6f, false));
         comeIn = load(c, "comein", sweep(330, 950, 0.35f, 0.45f, true));
         goOut = load(c, "goout", sweep(900, 300, 0.35f, 0.4f, true));
-        chomp = load(c, "chomp", buildChomp());
+        for (int i = 0; i < crunches.length; i++) crunches[i] = load(c, "crunch" + i, buildCrunch(11 + i * 17));
         happy = load(c, "happy", buildHappy());
+    }
+
+    /** A slightly different crunch each bite. */
+    int crunch() {
+        return crunches[rnd.nextInt(crunches.length)];
     }
 
     void play(int id) {
@@ -59,30 +65,60 @@ class Sfx {
         return k * k;
     }
 
-    private float[] buildChomp() {
-        float[] out = new float[(int) (SR * 0.24f)];
-        addCrunch(out, 0f, 0.9f, 1300);
-        addCrunch(out, 0.06f, 0.5f, 1700);
-        mix(out, sweep(170, 70, 0.12f, 0.6f, false), 0f);
+    /**
+     * A crunchy bite: hundreds of tiny random crackles (like biting a biscuit or apple)
+     * on top of a soft, low "munch". No ringing filters, so it never sounds metallic.
+     */
+    private float[] buildCrunch(long seed) {
+        Random r = new Random(seed);
+        float dur = 0.26f;
+        int n = (int) (SR * dur);
+        float[] out = new float[n];
+
+        // 1) crackle grains at random (Poisson) moments
+        double t = 0;
+        while (t < dur * 0.85) {
+            double env = shape(t / dur);
+            double rate = 180 + 260 * env;                 // grains per second
+            t += -Math.log(1 - r.nextDouble()) / rate;
+            int start = (int) (t * SR);
+            double amp = (0.25 + 0.75 * r.nextDouble()) * env;
+            int len = (int) ((0.0008 + r.nextDouble() * 0.004) * SR);
+            double decay = 1.0 / (len * 0.35 + 1);
+            for (int i = 0; i < len && start + i < n; i++) {
+                out[start + i] += (float) ((r.nextDouble() * 2 - 1) * amp * Math.exp(-i * decay));
+            }
+        }
+        // 2) soft noise bed and 3) low munch body
+        double lp = 0, k = 1 - Math.exp(-2 * Math.PI * 350.0 / SR);
+        for (int i = 0; i < n; i++) {
+            double x = (double) i / n, ts = (double) i / SR;
+            out[i] += (float) ((r.nextDouble() * 2 - 1) * 0.12 * shape(x));
+            lp += k * ((r.nextDouble() * 2 - 1) - lp);
+            double body = ts < 0.005 ? ts / 0.005 : Math.exp(-(ts - 0.005) * 18);
+            out[i] += (float) (lp * 2.2 * body);
+        }
+        // 4) gentle tone shaping: cut rumble below ~200 Hz and harsh hiss above ~5.5 kHz
+        double hpA = Math.exp(-2 * Math.PI * 200.0 / SR), hpY = 0, hpX = 0;
+        double lpK = 1 - Math.exp(-2 * Math.PI * 5500.0 / SR), lpY = 0, peak = 1e-6;
+        for (int i = 0; i < n; i++) {
+            double x = out[i];
+            hpY = hpA * (hpY + x - hpX);
+            hpX = x;
+            lpY += lpK * (hpY - lpY);
+            out[i] = (float) lpY;
+            peak = Math.max(peak, Math.abs(lpY));
+        }
+        // 5) normalise
+        float g = (float) (0.9 / peak);
+        for (int i = 0; i < n; i++) out[i] *= g;
         return out;
     }
 
-    /** Band-passed noise burst = a crunchy bite. */
-    private void addCrunch(float[] out, float at, float vol, double fc) {
-        double w0 = 2 * Math.PI * fc / SR, q = 0.9;
-        double alpha = Math.sin(w0) / (2 * q), cs = Math.cos(w0);
-        double a0 = 1 + alpha;
-        double b0 = alpha / a0, b2 = -alpha / a0, a1 = -2 * cs / a0, a2 = (1 - alpha) / a0;
-        double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-        int start = (int) (at * SR), n = (int) (0.11 * SR);
-        for (int i = 0; i < n && start + i < out.length; i++) {
-            double x = rnd.nextDouble() * 2 - 1;
-            double y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2;
-            x2 = x1; x1 = x; y2 = y1; y1 = y;
-            double t = (double) i / SR;
-            double e = t < 0.004 ? t / 0.004 : Math.exp(-(t - 0.004) * 38);
-            out[start + i] += (float) (y * vol * e * 2.2);
-        }
+    private static double shape(double x) {
+        if (x < 0.06) return x / 0.06;
+        double d = Math.pow(Math.max(0, 1 - (x - 0.06) / 0.94), 1.5);
+        return d * (0.8 + 0.2 * Math.sin(x * 40));
     }
 
     private float[] buildHappy() {
