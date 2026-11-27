@@ -47,36 +47,54 @@ final class Visitors {
 
     static {
         // fruits
-        likes("🍎 🍏 🍐", "🐴 🐷 🐵 🐻 🦄 🐘");
-        likes("🍌", "🐵 🐘");
-        likes("🍉 🍈", "🐷 🐘 🐵");
-        likes("🍇", "🦊 🐵 🐻");
-        likes("🍓 🫐 🍒", "🐻 🐵 🐭 🐹");
-        likes("🍊 🍋", "🐵 🐷");
-        likes("🍑 🥭 🍍 🥥 🥝", "🐵 🐘 🐷");
+        likes("🍎 🍏 🍐", "🐴 🐷 🐵 🐻 🦄 🐘 🐮 🐰");
+        likes("🍌", "🐵 🐘 🐨 🐹");
+        likes("🍉 🍈", "🐷 🐘 🐵 🐔 🐢");
+        likes("🍇", "🦊 🐵 🐻 🐭");
+        likes("🍓 🫐 🍒", "🐻 🐵 🐭 🐹 🐸 🐔");
+        likes("🍊 🍋", "🐵 🐷 🐘 🐴");
+        likes("🍑 🥭 🍍 🥥 🥝", "🐵 🐘 🐷 🐨 🐻");
         // vegetables
-        likes("🥕", "🐰 🐴 🐹 🦄");
-        likes("🥬 🥦 🫛 🥒", "🐰 🐮 🐹 🐨 🐼");
-        likes("🌽", "🐔 🐷 🐮 🐴");
-        likes("🥔 🍠", "🐷 🐭");
-        likes("🍅 🍆 🫑 🧅 🧄 🍄", "🐷 🐭 🐵");
-        likes("🥜", "🐘 🐹 🐭 🐵");
-        likes("🥑", "🐵 🐻");
+        likes("🥕", "🐰 🐴 🐹 🦄 🐮");
+        likes("🥬 🥦 🫛 🥒", "🐰 🐮 🐹 🐨 🐼 🐔 🐸");
+        likes("🌽", "🐔 🐷 🐮 🐴 🐹");
+        likes("🥔 🍠", "🐷 🐭 🐮 🐴");
+        likes("🍅 🍆 🫑 🧅 🧄 🍄", "🐷 🐭 🐵 🐰 🐔");
+        likes("🥜", "🐘 🐹 🐭 🐵 🐔");
+        likes("🥑", "🐵 🐻 🐨 🐼");
         // meat
-        likes("🍖 🍗 🥩", "🦁 🐯 🐶 🦊 🐻");
-        likes("🦴", "🐶");
-        likes("🐟", "🐱 🐧 🐻");
-        likes("🥚", "🦊 🐶 🐸");
-        likes("🧀", "🐭 🐹");
+        likes("🍖 🍗 🥩", "🦁 🐯 🐶 🦊 🐻 🐱");
+        likes("🦴", "🐶 🦁 🐯 🦊");
+        likes("🐟", "🐱 🐧 🐻 🐯 🐸");
+        likes("🥚", "🦊 🐶 🐸 🐱 🐯");
+        likes("🧀", "🐭 🐹 🐱 🐶");
         // treats
-        likes("🍯", "🐻");
-        likes("🥛", "🐱 🐶 🐼");
-        likes("🍦 🍰 🧁 🍭 🍬", "🦄 🐼 🐨 🐵 🐷");
-        likes("🍪 🍩 🥨", "🐶 🐵 🐻 🐷");
+        likes("🍯", "🐻 🐼 🐨 🐵");
+        likes("🥛", "🐱 🐶 🐼 🐧 🐮");
+        likes("🍦 🍰 🧁 🍭 🍬", "🦄 🐼 🐨 🐵 🐷 🐧 🐰 🐸");
+        likes("🍪 🍩 🥨", "🐶 🐵 🐻 🐷 🐱 🦁 🐯 🐮");
     }
 
     private static String[] split(String s) {
         return s.trim().split("\\s+");
+    }
+
+    /** Who came recently (newest last), shared by the home screen and the lock screen. */
+    private static final ArrayList<String> history = new ArrayList<>();
+
+    /** Choose the option that has not come for the longest time (random among ties). */
+    private static synchronized String leastRecent(String[] options, Random rnd) {
+        int best = Integer.MAX_VALUE;
+        ArrayList<String> ties = new ArrayList<>();
+        for (String o : options) {
+            int seen = history.lastIndexOf(o); // -1 = not seen lately: best
+            if (seen < best) { best = seen; ties.clear(); }
+            if (seen == best) ties.add(o);
+        }
+        String pick = ties.get(rnd.nextInt(ties.size()));
+        history.add(pick);
+        while (history.size() > 60) history.remove(0);
+        return pick;
     }
 
     /** Pick who comes for this food. */
@@ -89,13 +107,10 @@ final class Visitors {
                 && (mode == MODE_FAMILY || (mode == MODE_BOTH && rnd.nextBoolean()));
         Visitor v = new Visitor();
         if (useFace) {
-            int i;
-            int guard = 0;
-            do {
-                i = rnd.nextInt(faces.size());
-            } while (faces.size() > 1 && ("face" + i).equals(lastKey) && ++guard < 20);
-            v.key = "face" + i;
-            v.face = faces.get(i);
+            String[] keys = new String[faces.size()];
+            for (int i = 0; i < keys.length; i++) keys[i] = "face" + i;
+            v.key = leastRecent(keys, rnd);  // every face comes once before any repeats
+            v.face = faces.get(Integer.parseInt(v.key.substring(4)));
             return v;
         }
 
@@ -104,11 +119,7 @@ final class Visitors {
             options = new String[OverlayService.ANIMALS.length];
             for (int i = 0; i < options.length; i++) options[i] = OverlayService.ANIMALS[i][0];
         }
-        String e;
-        int guard = 0;
-        do {
-            e = options[rnd.nextInt(options.length)];
-        } while (options.length > 1 && e.equals(lastKey) && ++guard < 20);
+        String e = leastRecent(options, rnd);
         v.key = e;
         v.emoji = e;
         return v;
