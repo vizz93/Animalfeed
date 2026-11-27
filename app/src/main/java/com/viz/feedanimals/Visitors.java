@@ -175,12 +175,25 @@ final class Visitors {
                 decoder.setTargetSampleSize(sample);
             });
 
+            Bitmap out;
+            if (hasTransparency(photo)) {
+                // already a cut-out sticker (PNG with a see-through background): keep its shape
+                out = Bitmap.createBitmap(target, target, Bitmap.Config.ARGB_8888);
+                Canvas sc = new Canvas(out);
+                float fit = (float) target / Math.max(photo.getWidth(), photo.getHeight());
+                float dw = photo.getWidth() * fit, dh = photo.getHeight() * fit;
+                sc.drawBitmap(photo, null, new android.graphics.RectF((target - dw) / 2f, (target - dh) / 2f,
+                        (target + dw) / 2f, (target + dh) / 2f), new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG));
+                save(c, out);
+                return true;
+            }
+
             // square crop: centred, a little higher on tall photos where faces usually are
             int w = photo.getWidth(), h = photo.getHeight(), side = Math.min(w, h);
             int left = (w - side) / 2;
             int top = h > w ? (int) ((h - side) * 0.25f) : 0;
 
-            Bitmap out = Bitmap.createBitmap(target, target, Bitmap.Config.ARGB_8888);
+            out = Bitmap.createBitmap(target, target, Bitmap.Config.ARGB_8888);
             Canvas cv = new Canvas(out);
             float border = target * 0.035f;
             float r = target / 2f;
@@ -199,15 +212,28 @@ final class Visitors {
             pic.setShader(shader);
             cv.drawCircle(r, r, r - border, pic);
 
-            File f = new File(dir(c), "face_" + System.currentTimeMillis() + ".png");
-            try (FileOutputStream os = new FileOutputStream(f)) {
-                out.compress(Bitmap.CompressFormat.PNG, 100, os);
-            }
-            changed(c);
+            save(c, out);
             return true;
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private static void save(Context c, Bitmap out) throws java.io.IOException {
+        File f = new File(dir(c), "face_" + System.currentTimeMillis() + "_" + (int) (Math.random() * 1000) + ".png");
+        try (FileOutputStream os = new FileOutputStream(f)) {
+            out.compress(Bitmap.CompressFormat.PNG, 100, os);
+        }
+        changed(c);
+    }
+
+    /** True if the picture has see-through pixels (checks the corners and edges). */
+    private static boolean hasTransparency(Bitmap b) {
+        if (!b.hasAlpha()) return false;
+        int w = b.getWidth(), h = b.getHeight();
+        int[][] pts = {{0, 0}, {w - 1, 0}, {0, h - 1}, {w - 1, h - 1}, {w / 2, 0}, {0, h / 2}, {w - 1, h / 2}, {w / 2, h - 1}};
+        for (int[] p : pts) if (android.graphics.Color.alpha(b.getPixel(p[0], p[1])) < 20) return true;
+        return false;
     }
 
     private Visitors() {
