@@ -1,0 +1,38 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.viz.feedanimals'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.viz.feedanimals'
+        minSdk 30
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+
+    // Fixed key so every new build installs over the old one
+    signingConfigs {
+        fixed {
+            storeFile file('feed.keystore')
+            storePassword 'feedanimals'
+            keyAlias 'feed'
+            keyPassword 'feedanimals'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.fixed
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        encoding = 'UTF-8'
+    }
+}
