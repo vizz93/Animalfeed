@@ -45,7 +45,7 @@ class PlayView extends View {
     }
 
     private static class Animal {
-        String[] kind;
+        Visitors.Visitor kind;
         int state = ENTER, bites;
         float t, hx, hy, ox, oy, x, y, fx, fy, sx = 1f, sy = 1f, tilt;
         String foodCh;
@@ -144,7 +144,7 @@ class PlayView extends View {
                 treat.drag = true;
                 treat.x = x;
                 treat.y = y - BS * 0.3f;
-                if (busyAnimal() == null) spawnAnimal(treat.x, treat.y);
+                if (busyAnimal() == null) spawnAnimal(treat.x, treat.y, treat.food);
             }
             return true;
         }
@@ -209,12 +209,9 @@ class PlayView extends View {
         return null;
     }
 
-    private void spawnAnimal(float fx, float fy) {
-        String[] kind;
-        do {
-            kind = OverlayService.ANIMALS[rnd.nextInt(OverlayService.ANIMALS.length)];
-        } while (kind[0].equals(lastAnimal));
-        lastAnimal = kind[0];
+    private void spawnAnimal(float fx, float fy, String food) {
+        Visitors.Visitor kind = Visitors.pick(getContext(), food, lastAnimal, rnd);
+        lastAnimal = kind.key;
         float[] d = {fx, W - fx, fy, H - fy};
         int nearest = 0;
         for (int i = 1; i < 4; i++) if (d[i] < d[nearest]) nearest = i;
@@ -423,7 +420,7 @@ class PlayView extends View {
             c.translate(a.x, a.y);
             c.rotate(a.tilt, 0, AS * 0.3f);
             c.scale(a.sx, a.sy, 0, AS * 0.3f);
-            drawEmoji(c, a.kind[0], AS, 0, 0, 1f, 255);
+            drawVisitor(c, a.kind);
             c.restore();
             if (a.foodCh != null && a.foodScale > 0.01f) {
                 float wob = 0.9f + 0.1f * (float) Math.sin(a.t * 30);
@@ -463,6 +460,20 @@ class PlayView extends View {
         if (hint != null && now < hintUntil) c.drawText(hint, W / 2f, H - 90 * dp, hintPaint);
 
         postInvalidateOnAnimation();
+    }
+
+    private final android.graphics.RectF faceRect = new android.graphics.RectF();
+
+    /** An animal emoji, or a round family photo, centred at the current origin. */
+    private void drawVisitor(Canvas c, Visitors.Visitor v) {
+        if (v.face != null) {
+            float r = AS * 0.47f;
+            faceRect.set(-r, -r, r, r);
+            bmpPaint.setAlpha(255);
+            c.drawBitmap(v.face, null, faceRect, bmpPaint);
+        } else {
+            drawEmoji(c, v.emoji, AS, 0, 0, 1f, 255);
+        }
     }
 
     private Bitmap emojiBitmap(String ch, int size) {

@@ -12,12 +12,22 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.graphics.BitmapFactory;
+import android.provider.MediaStore;
+import android.view.View;
 import android.widget.Button;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.io.File;
+import java.util.ArrayList;
 
 /** Simple control screen: Start / Stop the floating treats and a sound switch. */
 public class MainActivity extends Activity {
@@ -25,6 +35,9 @@ public class MainActivity extends Activity {
     private TextView status;
     private SharedPreferences prefs;
     private float dp;
+    private TextView facesInfo;
+    private LinearLayout facesRow;
+    private static final int PICK_PHOTOS = 42;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -73,6 +86,43 @@ public class MainActivity extends Activity {
         slp.bottomMargin = (int) (12 * dp);
         col.addView(sound, slp);
 
+        // ---- who comes to eat ----
+        col.addView(text("Who comes to eat?", 18, Color.rgb(91, 59, 140), true));
+        RadioGroup who = new RadioGroup(this);
+        who.setOrientation(RadioGroup.VERTICAL);
+        String[] labels = {"Animals only", "Family faces only", "Animals and family"};
+        int mode = prefs.getInt("visitors", Visitors.MODE_BOTH);
+        for (int i = 0; i < labels.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setText(labels[i]);
+            rb.setTextSize(17);
+            rb.setId(1000 + i);
+            who.addView(rb);
+        }
+        who.check(1000 + mode);
+        who.setOnCheckedChangeListener((g, id) -> prefs.edit().putInt("visitors", id - 1000).apply());
+        col.addView(who);
+
+        Button addPhotos = button("📷  Add family photos", Color.rgb(108, 160, 230));
+        addPhotos.setOnClickListener(v -> pickPhotos());
+        col.addView(addPhotos);
+
+        facesInfo = text("", 14, Color.rgb(70, 70, 90), false);
+        col.addView(facesInfo);
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        facesRow = new LinearLayout(this);
+        facesRow.setOrientation(LinearLayout.HORIZONTAL);
+        hs.addView(facesRow);
+        col.addView(hs);
+
+        Button clear = button("Remove all photos", Color.rgb(170, 170, 185));
+        clear.setOnClickListener(v -> {
+            Visitors.clear(this);
+            refreshFaces();
+        });
+        col.addView(clear);
+        refreshFaces();
+
         CheckBox lock = new CheckBox(this);
         lock.setText("Also play on the lock screen");
         lock.setTextSize(17);
@@ -98,6 +148,73 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updateStatus();
+    }
+
+    private void pickPhotos() {
+        int room = Visitors.MAX_FACES - Visitors.count(this);
+        if (room <= 0) {
+            Toast.makeText(this, "You already have " + Visitors.MAX_FACES + " photos. Remove some first.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        Intent i;
+        if (Build.VERSION.SDK_INT >= 33) {
+            i = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            int max = Math.min(room, MediaStore.getPickImagesMaxLimit());
+            if (max > 1) i.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, max);
+        } else {
+            i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("image/*");
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
+        startActivityForResult(i, PICK_PHOTOS);
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_PHOTOS || result != RESULT_OK || data == null) return;
+        final ArrayList<Uri> uris = new ArrayList<>();
+        if (data.getClipData() != null) {
+            for (int k = 0; k < data.getClipData().getItemCount(); k++) {
+                uris.add(data.getClipData().getItemAt(k).getUri());
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.isEmpty()) return;
+        facesInfo.setText("Adding photos…");
+        new Thread(() -> {
+            int ok = 0;
+            for (Uri u : uris) if (Visitors.add(this, u)) ok++;
+            final int added = ok;
+            runOnUiThread(() -> {
+                refreshFaces();
+                if (added < uris.size()) {
+                    Toast.makeText(this, "Added " + added + " of " + uris.size() + " photos",
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+        }).start();
+    }
+
+    private void refreshFaces() {
+        File[] files = Visitors.files(this);
+        facesInfo.setText(files.length == 0
+                ? "No family photos yet. Tip: crop each photo close to the face first."
+                : files.length + " family photo" + (files.length == 1 ? "" : "s") + " (max " + Visitors.MAX_FACES + ")");
+        facesRow.removeAllViews();
+        int size = (int) (64 * dp);
+        for (File f : files) {
+            ImageView iv = new ImageView(this);
+            iv.setImageBitmap(BitmapFactory.decodeFile(f.getAbsolutePath()));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+            lp.rightMargin = (int) (8 * dp);
+            facesRow.addView(iv, lp);
+        }
+        facesRow.setVisibility(files.length == 0 ? View.GONE : View.VISIBLE);
     }
 
     private void startTreats() {

@@ -121,7 +121,7 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
     }
 
     private static class Animal {
-        String[] kind;
+        Visitors.Visitor kind;
         int state = ENTER, bites;
         float t, wait, hx, hy, ox, oy, x, y, fx, fy, sx = 1f, sy = 1f, tilt;
         String foodCh;
@@ -375,7 +375,7 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
         b.x = e.getRawX();
         b.y = e.getRawY() - BS * 0.3f;
         b.view.invalidate();
-        if (busyAnimal() == null) spawnAnimal(b.x, b.y);
+        if (busyAnimal() == null) spawnAnimal(b.x, b.y, b.food);
         showLayer();
     }
 
@@ -457,12 +457,9 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
         return null;
     }
 
-    private void spawnAnimal(float fx, float fy) {
-        String[] kind;
-        do {
-            kind = ANIMALS[rnd.nextInt(ANIMALS.length)];
-        } while (kind[0].equals(lastAnimal));
-        lastAnimal = kind[0];
+    private void spawnAnimal(float fx, float fy, String food) {
+        Visitors.Visitor kind = Visitors.pick(this, food, lastAnimal, rnd);
+        lastAnimal = kind.key;
 
         // random side, but never the edge right under the child's finger
         float[] d = {fx, W - fx, fy, H - fy};
@@ -594,7 +591,7 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
             }
         }
         // a food is held but nobody is around to eat it: call a new animal
-        if (dragging != null && busyAnimal() == null) spawnAnimal(dragging.x, dragging.y);
+        if (dragging != null && busyAnimal() == null) spawnAnimal(dragging.x, dragging.y, dragging.food);
     }
 
     /* ----------------------------------------------------------- particles */
@@ -747,6 +744,20 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
         bmpPaint.setAlpha(255);
     }
 
+    private final android.graphics.RectF faceRect = new android.graphics.RectF();
+
+    /** An animal emoji, or a round family photo, centred at the current origin. */
+    private void drawVisitor(Canvas c, Visitors.Visitor v) {
+        if (v.face != null) {
+            float r = AS * 0.47f;
+            faceRect.set(-r, -r, r, r);
+            bmpPaint.setAlpha(255);
+            c.drawBitmap(v.face, null, faceRect, bmpPaint);
+        } else {
+            drawEmoji(c, v.emoji, AS, 0, 0, 1f, 255);
+        }
+    }
+
     private void drawTreat(Canvas c, Bubble b, float cx, float cy) {
         float s = b.drag ? 1.3f : easeOutBack(Math.min(1f, (now - b.born) / 0.45f));
         float rot = b.drag ? (float) Math.sin(now * 20) * 7f : (float) Math.sin(now * 1.3f + b.phase) * 5f;
@@ -795,7 +806,7 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
                 c.translate(a.x, a.y);
                 c.rotate(a.tilt, 0, AS * 0.3f);
                 c.scale(a.sx, a.sy, 0, AS * 0.3f);
-                drawEmoji(c, a.kind[0], AS, 0, 0, 1f, 255);
+                drawVisitor(c, a.kind);
                 c.restore();
                 if (a.foodCh != null && a.foodScale > 0.01f) {
                     float wob = 0.9f + 0.1f * (float) Math.sin(a.t * 30);
