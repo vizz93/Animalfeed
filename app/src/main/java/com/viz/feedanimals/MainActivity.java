@@ -73,6 +73,17 @@ public class MainActivity extends Activity {
         slp.bottomMargin = (int) (12 * dp);
         col.addView(sound, slp);
 
+        CheckBox lock = new CheckBox(this);
+        lock.setText("Also play on the lock screen");
+        lock.setTextSize(17);
+        lock.setChecked(prefs.getBoolean("lock", true));
+        lock.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("lock", on).apply());
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        llp.bottomMargin = (int) (12 * dp);
+        col.addView(lock, llp);
+
+        col.addView(text("Lock screen: swipe back twice to close, or hold the 🔒 to unlock.", 13, Color.rgb(110, 110, 130), false));
         col.addView(text("You can also stop it from the notification.", 13, Color.rgb(110, 110, 130), false));
 
         ScrollView sv = new ScrollView(this);

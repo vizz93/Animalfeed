@@ -5,7 +5,9 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.IntentFilter;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
@@ -47,7 +49,7 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
     static final String ACTION_STOP = "com.viz.feedanimals.STOP";
     private static final String CHANNEL = "treats";
 
-    private static final String[] FOODS = {
+    static final String[] FOODS = {
             // fruits
             "🍎", "🍏", "🍐", "🍊", "🍋", "🍌", "🍉", "🍇", "🍓", "🫐", "🍈", "🍒", "🍑", "🥭", "🍍", "🥥", "🥝",
             // vegetables
@@ -56,13 +58,13 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
             "🍖", "🍗", "🥩", "🐟", "🦴", "🥚", "🧀",
             // treats
             "🍪", "🍩", "🧁", "🍰", "🍦", "🍭", "🍬", "🥛", "🍯", "🥨"};
-    private static final String[][] ANIMALS = {
+    static final String[][] ANIMALS = {
             {"🐶", "Woof woof!"}, {"🐱", "Meow!"}, {"🐰", "Hello bunny!"}, {"🐻", "Grrr!"},
             {"🐼", "Hello panda!"}, {"🐨", "Hello koala!"}, {"🐯", "Roar!"}, {"🦁", "Roar!"},
             {"🐮", "Moo!"}, {"🐷", "Oink oink!"}, {"🐸", "Ribbit!"}, {"🐵", "Ooh ooh aah aah!"},
             {"🐔", "Cluck cluck!"}, {"🐧", "Hello penguin!"}, {"🐹", "Squeak!"}, {"🦊", "Hello fox!"},
             {"🐴", "Neigh!"}, {"🦄", "Hello unicorn!"}, {"🐭", "Squeak squeak!"}, {"🐘", "Hello elephant!"}};
-    private static final String[] HEARTS = {"❤️", "💖", "⭐", "✨", "💛", "💕"};
+    static final String[] HEARTS = {"❤️", "💖", "⭐", "✨", "💛", "💕"};
 
     private static final int ENTER = 0, IDLE = 1, EAT = 2, HAPPY = 3, LEAVE = 4;
     private static final float[] BITES = {0.2f, 0.6f, 1.0f};
@@ -85,6 +87,23 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
     private final ArrayList<Part> parts = new ArrayList<>();
     private Bubble dragging = null;
     private boolean dragFromLayer = false;
+    private boolean paused = false; // true while the lock-screen play screen is showing
+    private boolean receiverOn = false;
+
+    /** When the screen turns off, get the lock-screen play screen ready for the next wake-up. */
+    private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            if (!Intent.ACTION_SCREEN_OFF.equals(i.getAction())) return;
+            if (prefs == null || !prefs.getBoolean("lock", true)) return;
+            Intent play = new Intent(c, LockPlayActivity.class);
+            play.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            try {
+                startActivity(play);
+            } catch (Exception ignored) {
+            }
+        }
+    };
     private Layer layer;
     private boolean layerShown = false;
     private float scrim = 0f; // 0..1, darkens the background while playing
@@ -137,6 +156,10 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
         sfx = new Sfx(this);
         layer = new Layer(this);
         alive = true;
+        IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(screenReceiver, f);
+        receiverOn = true;
         Choreographer.getInstance().postFrameCallback(this);
     }
 
@@ -153,6 +176,13 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
     public void onDestroy() {
         alive = false;
         running = false;
+        if (receiverOn) {
+            try {
+                unregisterReceiver(screenReceiver);
+            } catch (Exception ignored) {
+            }
+            receiverOn = false;
+        }
         Choreographer.getInstance().removeFrameCallback(this);
         handler.removeCallbacksAndMessages(null);
         if (wm != null) {
@@ -609,6 +639,13 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
         lastNanos = nanos;
         now += dt;
 
+        // hide the floating treat while the lock-screen play screen is up
+        setPaused(LockPlayActivity.visible);
+        if (paused) {
+            Choreographer.getInstance().postFrameCallback(this);
+            return;
+        }
+
         if (bubbles.size() < WANTED_BUBBLES && now - lastSpawn > 0.35f) {
             makeBubble();
             lastSpawn = now;
@@ -633,6 +670,30 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
             else layer.invalidate();
         }
         Choreographer.getInstance().postFrameCallback(this);
+    }
+
+    private void setPaused(boolean p) {
+        if (p == paused) return;
+        paused = p;
+        if (p) {
+            if (dragging != null) {
+                dragging.drag = false;
+                dragging = null;
+                dragFromLayer = false;
+            }
+            animals.clear();
+            parts.clear();
+            scrim = 0f;
+            hideLayer();
+            for (Bubble b : bubbles) safeRemove(b.view);
+        } else {
+            for (Bubble b : bubbles) {
+                try {
+                    wm.addView(b.view, b.lp);
+                } catch (Exception ignored) {
+                }
+            }
+        }
     }
 
     /* -------------------------------------------------------------- sound */
