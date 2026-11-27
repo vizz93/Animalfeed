@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -30,6 +31,8 @@ import android.view.WindowManager;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Random;
 
 /**
@@ -45,8 +48,13 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
     private static final String CHANNEL = "treats";
 
     private static final String[] FOODS = {
-            "🍎", "🍌", "🍇", "🍓", "🍉", "🍊", "🍒", "🍑", "🍐", "🍍", "🥭", "🥕", "🌽", "🥦",
+            // fruits
+            "🍎", "🍏", "🍐", "🍊", "🍋", "🍌", "🍉", "🍇", "🍓", "🫐", "🍈", "🍒", "🍑", "🥭", "🍍", "🥥", "🥝",
+            // vegetables
+            "🍅", "🍆", "🥑", "🥦", "🥬", "🥒", "🫑", "🌽", "🥕", "🥔", "🍠", "🧅", "🧄", "🫛", "🥜", "🍄",
+            // meat
             "🍖", "🍗", "🥩", "🐟", "🦴", "🥚", "🧀",
+            // treats
             "🍪", "🍩", "🧁", "🍰", "🍦", "🍭", "🍬", "🥛", "🍯", "🥨"};
     private static final String[][] ANIMALS = {
             {"🐶", "Woof woof!"}, {"🐱", "Meow!"}, {"🐰", "Hello bunny!"}, {"🐻", "Grrr!"},
@@ -302,7 +310,6 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
             b.x = e.getRawX();
             b.y = e.getRawY() - BS * 0.3f;
             b.view.invalidate();
-            playSfx(sfx.pop);
             if (busyAnimal() == null) spawnAnimal(b.x, b.y);
             showLayer();
             return true;
@@ -412,7 +419,6 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
         a.x = a.ox;
         a.y = a.oy;
         animals.add(a);
-        playSfx(sfx.comeIn);
     }
 
     private void leave(Animal a) {
@@ -420,7 +426,6 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
         a.t = 0;
         a.fx = a.x;
         a.fy = a.y;
-        playSfx(sfx.goOut);
     }
 
     private void feed(Animal a, Bubble b) {
@@ -499,7 +504,6 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
                     a.tilt = (float) Math.sin(a.t * 9) * 5;
                     if (a.t >= eatLen) {
                         a.foodCh = null;
-                        playSfx(sfx.happy);
                         burst(a.x, a.y - AS * 0.3f, HEARTS, 8, AS * 0.17f,
                                 110 * dp, -280 * dp, -150 * dp, -30 * dp, 1.5f);
                         a.state = HAPPY;
@@ -608,110 +612,106 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
 
     /* -------------------------------------------------------------- views */
 
-    private static void drawEmoji(Canvas c, Paint p, String s, float cx, float cy) {
-        Paint.FontMetrics fm = p.getFontMetrics();
-        c.drawText(s, cx, cy - (fm.ascent + fm.descent) / 2f, p);
+    // Emojis are pre-drawn into bitmaps (no shadows), so they always show fully solid.
+    private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+    private final LinkedHashMap<String, Bitmap> emojiCache = new LinkedHashMap<String, Bitmap>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Bitmap> e) {
+            return size() > 24;
+        }
+    };
+
+    private Bitmap emojiBitmap(String ch, int size) {
+        String key = ch + "@" + size;
+        Bitmap b = emojiCache.get(key);
+        if (b == null) {
+            int dim = Math.round(size * 1.3f);
+            b = Bitmap.createBitmap(dim, dim, Bitmap.Config.ARGB_8888);
+            Canvas bc = new Canvas(b);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(size);
+            Paint.FontMetrics fm = p.getFontMetrics();
+            bc.drawText(ch, dim / 2f, dim / 2f - (fm.ascent + fm.descent) / 2f, p);
+            emojiCache.put(key, b);
+        }
+        return b;
     }
 
-    /** One floating food bubble (AssistiveTouch style). */
+    /** Draws an emoji centred at (cx, cy), scaled, with the given alpha (255 = fully solid). */
+    private void drawEmoji(Canvas c, String ch, float size, float cx, float cy, float scale, int alpha) {
+        if (scale <= 0.001f) return;
+        Bitmap b = emojiBitmap(ch, Math.max(8, Math.round(size)));
+        bmpPaint.setAlpha(alpha);
+        c.save();
+        c.translate(cx, cy);
+        c.scale(scale, scale);
+        c.drawBitmap(b, -b.getWidth() / 2f, -b.getHeight() / 2f, bmpPaint);
+        c.restore();
+        bmpPaint.setAlpha(255);
+    }
+
+    private void drawTreat(Canvas c, Bubble b, float cx, float cy) {
+        float s = b.drag ? 1.3f : easeOutBack(Math.min(1f, (now - b.born) / 0.45f));
+        float rot = b.drag ? (float) Math.sin(now * 20) * 7f : (float) Math.sin(now * 1.3f + b.phase) * 5f;
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(rot);
+        drawEmoji(c, b.food, BS * 0.85f, 0, 0, s, 255);
+        c.restore();
+    }
+
+    /** One floating treat in its own small window (used when no animal is visiting). */
     private class BubbleView extends View {
         private final Bubble b;
-        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rect = new RectF();
 
         BubbleView(Context c, Bubble b) {
             super(c);
             this.b = b;
-            fill.setColor(Color.argb(85, 30, 35, 55));
-            fill.setShadowLayer(6 * dp, 0, 3 * dp, Color.argb(50, 0, 0, 0));
-            ring.setStyle(Paint.Style.STROKE);
-            ring.setStrokeWidth(3 * dp);
-            ring.setColor(Color.argb(170, 255, 255, 255));
-            text.setTextAlign(Paint.Align.CENTER);
         }
 
         @Override
         protected void onDraw(Canvas c) {
-            if (b.drag) return; // while dragged, the layer draws it on top of the animal
-            float p = Math.min(1f, (now - b.born) / 0.45f);
-            float s = easeOutBack(p);
-            float rot = (float) Math.sin(now * 1.3f + b.phase) * 5f;
-            c.save();
-            c.translate(getWidth() / 2f, getHeight() / 2f);
-            c.rotate(rot);
-            c.scale(s, s);
-            text.setTextSize(BS * 0.85f);
-            text.setShadowLayer(5 * dp, 0, 3 * dp, Color.argb(90, 0, 0, 0));
-            drawEmoji(c, text, b.food, 0, 0);
-            c.restore();
+            // while the dark background is up, the layer draws the treat on top of it instead
+            if (b.drag || layerShown) return;
+            drawTreat(c, b, getWidth() / 2f, getHeight() / 2f);
         }
     }
 
-    /** Full-screen, non-touchable drawing layer shown while an animal is visiting. */
+    /** Full-screen, non-touchable layer shown while an animal is visiting. */
     private class Layer extends View {
-        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rect = new RectF();
-
         Layer(Context c) {
             super(c);
-            text.setTextAlign(Paint.Align.CENTER);
-            fill.setColor(Color.argb(235, 255, 255, 255));
-            fill.setShadowLayer(14 * dp, 0, 8 * dp, Color.argb(70, 0, 0, 0));
-            ring.setStyle(Paint.Style.STROKE);
-            ring.setStrokeWidth(4 * dp);
-            ring.setColor(Color.WHITE);
         }
 
         @Override
         protected void onDraw(Canvas c) {
             // dim the home screen so only ~20% of it shows through
             c.drawColor(Color.argb(Math.round(204 * scrim), 10, 12, 28));
+
             for (Animal a : animals) {
                 c.save();
                 c.translate(a.x, a.y);
                 c.rotate(a.tilt, 0, AS * 0.3f);
                 c.scale(a.sx, a.sy, 0, AS * 0.3f);
-                text.setAlpha(255);
-                text.setTextSize(AS);
-                text.setShadowLayer(10 * dp, 0, 8 * dp, Color.argb(60, 0, 0, 0));
-                drawEmoji(c, text, a.kind[0], 0, 0);
+                drawEmoji(c, a.kind[0], AS, 0, 0, 1f, 255);
                 c.restore();
-                text.clearShadowLayer();
                 if (a.foodCh != null && a.foodScale > 0.01f) {
                     float wob = 0.9f + 0.1f * (float) Math.sin(a.t * 30);
-                    text.setTextSize(AS * 0.36f * a.foodScale * wob);
-                    drawEmoji(c, text, a.foodCh, a.foodX, a.foodY);
+                    drawEmoji(c, a.foodCh, AS * 0.36f, a.foodX, a.foodY, a.foodScale * wob, 255);
                 }
             }
 
-            Bubble b = dragging;
-            if (b != null) {
-                c.save();
-                c.translate(b.x, b.y);
-                c.rotate((float) Math.sin(now * 20) * 7f);
-                c.scale(1.3f, 1.3f);
-                text.setAlpha(255);
-                text.setTextSize(BS * 0.85f);
-                text.setShadowLayer(10 * dp, 0, 6 * dp, Color.argb(110, 0, 0, 0));
-                drawEmoji(c, text, b.food, 0, 0);
-                text.clearShadowLayer();
-                c.restore();
-            }
+            // treats (held or floating) always stay bright, above the dark background
+            for (Bubble b : bubbles) drawTreat(c, b, b.x, b.y);
 
             for (Part p : parts) {
-                text.setTextSize(p.size);
-                text.setAlpha((int) (255 * Math.min(1f, p.life / p.max * 1.6f)));
                 c.save();
                 c.translate(p.x, p.y);
                 c.rotate(p.rot);
-                drawEmoji(c, text, p.ch, 0, 0);
+                drawEmoji(c, p.ch, p.size, 0, 0, 1f, Math.round(255 * Math.min(1f, p.life / p.max * 1.6f)));
                 c.restore();
             }
-            text.setAlpha(255);
         }
     }
 
