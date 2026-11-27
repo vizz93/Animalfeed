@@ -491,9 +491,9 @@ public class OverlayService extends Service implements Choreographer.FrameCallba
                     for (float bt : BITES) {
                         float u = (a.t - bt * k) / 0.3f;
                         if (u >= 0 && u <= 1) {
-                            float k = (float) Math.sin(u * Math.PI);
-                            a.sy = 1 - 0.2f * k;
-                            a.sx = 1 + 0.13f * k;
+                            float sq = (float) Math.sin(u * Math.PI);
+                            a.sy = 1 - 0.2f * sq;
+                            a.sx = 1 + 0.13f * sq;
                         }
                     }
                     a.tilt = (float) Math.sin(a.t * 9) * 5;
