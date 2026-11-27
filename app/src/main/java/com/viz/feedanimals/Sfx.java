@@ -1,6 +1,8 @@
 package com.viz.feedanimals;
 
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
+import android.media.MediaMetadataRetriever;
 import android.media.AudioAttributes;
 import android.media.SoundPool;
 
@@ -15,6 +17,8 @@ class Sfx {
     private final Random rnd = new Random(7);
     final int pop, comeIn, goOut, happy;
     private final int[] crunches = new int[3];
+    private int custom = 0;      // your own sound: app/src/main/res/raw/crunch.mp3
+    float customLen = 0f;        // its length in seconds
 
     Sfx(Context c) {
         pool = new SoundPool.Builder()
@@ -28,12 +32,34 @@ class Sfx {
         comeIn = load(c, "comein", sweep(330, 950, 0.35f, 0.45f, true));
         goOut = load(c, "goout", sweep(900, 300, 0.35f, 0.4f, true));
         for (int i = 0; i < crunches.length; i++) crunches[i] = load(c, "crunch" + i, buildCrunch(11 + i * 17));
+        int raw = c.getResources().getIdentifier("crunch", "raw", c.getPackageName());
+        if (raw != 0) {
+            custom = pool.load(c, raw, 1);
+            customLen = durationOf(c, raw);
+        }
         happy = load(c, "happy", buildHappy());
     }
 
     /** A slightly different crunch each bite. */
     int crunch() {
-        return crunches[rnd.nextInt(crunches.length)];
+        return custom != 0 ? custom : crunches[rnd.nextInt(crunches.length)];
+    }
+
+    /** True when your own sound is long enough to cover the whole meal by itself. */
+    boolean longCustom() {
+        return custom != 0 && customLen > 0.7f;
+    }
+
+    private static float durationOf(Context c, int raw) {
+        try (AssetFileDescriptor fd = c.getResources().openRawResourceFd(raw)) {
+            MediaMetadataRetriever m = new MediaMetadataRetriever();
+            m.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
+            String d = m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            m.release();
+            return d == null ? 0.5f : Integer.parseInt(d) / 1000f;
+        } catch (Exception e) {
+            return 0.5f;
+        }
     }
 
     void play(int id) {
